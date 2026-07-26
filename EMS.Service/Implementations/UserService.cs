@@ -1,12 +1,15 @@
 using EMS.Repository.Entities;
 using EMS.Repository.Enums;
 using EMS.Repository.Interfaces;
+using EMS.Service.Configurations;
+using EMS.Service.Constants;
 using EMS.Service.DTOs.Requests;
 using EMS.Service.DTOs.Responses;
 using EMS.Service.Exceptions;
 using EMS.Service.Interfaces;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace EMS.Service.Services;
 
@@ -17,19 +20,29 @@ public class UserService : IUserService
     private readonly IPasswordGenerator _passwordGenerator;
     private readonly IEmailService _emailService;
     private readonly ILogger<UserService> _logger;
+    // Handles all cache operations.
+    private readonly ICacheService _cacheService;
+    // Stores cache configuration values.
+    private readonly CacheSettings _cacheSettings;
 
     public UserService(
         IUserRepository userRepository,
         IPasswordHasher<User> passwordHasher,
         IPasswordGenerator passwordGenerator,
         IEmailService emailService,
-        ILogger<UserService> logger
-        )
+        ICacheService cacheService,
+        IOptions<CacheSettings> cacheSettings,
+        ILogger<UserService> logger)
     {
         _userRepository = userRepository;
         _passwordHasher = passwordHasher;
         _passwordGenerator = passwordGenerator;
         _emailService = emailService;
+        _cacheService = cacheService;
+
+        // Read values from appsettings.json.
+        _cacheSettings = cacheSettings.Value;
+
         _logger = logger;
     }
     //method to create the user
@@ -180,6 +193,23 @@ public class UserService : IUserService
         _logger.LogInformation("Retrieving paged users list. PageNumber: {PageNumber}, PageSize: {PageSize}, Search: {Search}, Role: {Role}, ManagerId: {ManagerId}",
             request.PageNumber, request.PageSize, request.Search, request.Role, managerId);
 
+        // Generate a unique cache key for this request.
+        string cacheKey = CacheKeys.Users(
+            request.PageNumber,
+            request.PageSize,
+            request.Search,
+            request.Role,
+            managerId);
+
+        // Try to retrieve the paged response from cache.
+        var cachedResponse = await _cacheService.GetAsync<PagedUsersResponseDto>(cacheKey);
+
+        // If found, return the cached response.
+        if (cachedResponse != null)
+        {
+            return cachedResponse;
+        }
+
         var (users, totalCount) = await _userRepository.GetAllUsersAsync(
             request.PageNumber,
             request.PageSize,
@@ -203,7 +233,7 @@ public class UserService : IUserService
             : $"{u.Manager.FirstName} {u.Manager.LastName}"
          });
 
-        return new PagedUsersResponseDto
+        var response = new PagedUsersResponseDto
         {
             Users = userDtos,
             TotalCount = totalCount,
@@ -211,6 +241,13 @@ public class UserService : IUserService
             PageSize = request.PageSize,
             TotalPages = (int)Math.Ceiling((double)totalCount / request.PageSize)
         };
+
+        await _cacheService.SetAsync(
+            cacheKey,
+            response,
+            TimeSpan.FromMinutes(_cacheSettings.UserListCacheDurationMinutes));
+
+        return response;
     }
 
     //service layer implementation for updating user 
@@ -299,6 +336,8 @@ public class UserService : IUserService
             //save the changes
             await _userRepository.SaveChangesAsync();
             _logger.LogInformation("Successfully updated user details for UserId: {UserId}", id);
+            await _cacheService.RemoveAsync(CacheKeys.User(user.Id));
+            _logger.LogInformation($"Successfully invalidated the cache key for user:{user.Id}");
         }
         else
         {
@@ -356,6 +395,9 @@ public class UserService : IUserService
 
         _logger.LogInformation("Successfully updated user status for UserId: {UserId}. IsActive is now {IsActive}.", user.Id, user.IsActive);
 
+        await _cacheService.RemoveAsync(CacheKeys.User(user.Id));
+        _logger.LogInformation($"Successfully invalidated the cache key for user:{user.Id}");
+
         //return the repsponse 
         return new UpdateUserStatusResponseDto
         {
@@ -372,13 +414,30 @@ public class UserService : IUserService
     {
         _logger.LogInformation("Fetching user details for UserId: {UserId}, ManagerIdFilter: {ManagerId}", id, managerId);
 
-        var user = await _userRepository.GetByIdAsync(id);
+        // Unique cache key for this user.
+        string cacheKey = CacheKeys.User(id);
 
+        // Try to get the user details from cache.
+        var user = await _cacheService.GetAsync<User>(cacheKey);
+
+        //if user not found in cache
         if (user == null)
         {
-            _logger.LogWarning("Get user details failed. User with UserId {UserId} not found.", id);
-            throw new ResourceNotFoundException("User not found");
-        }
+            _logger.LogInformation("User not found in cache. Fetching from database.");
+            user = await _userRepository.GetByIdAsync(id);
+            if (user == null)
+            {
+                _logger.LogWarning("Get user details failed. User with UserId {UserId} not found.", id);
+                throw new ResourceNotFoundException("User not found");
+            }
+
+            // Store the response in cache for 5 minutes.
+            await _cacheService.SetAsync(
+                cacheKey,
+                user,
+                TimeSpan.FromMinutes(_cacheSettings.UserCacheDurationMinutes));
+
+        }              
 
         // If requester is a Manager, verify that the target user reports to this manager and is not soft deleted
         if (managerId.HasValue && (user.ManagerId != managerId.Value || user.IsDeleted))
@@ -387,7 +446,7 @@ public class UserService : IUserService
             throw new ResourceNotFoundException("User not found");
         }
 
-        return new UserDetailsResponseDto
+        var response = new UserDetailsResponseDto
         {
             Id = user.Id,
             EmployeeCode = user.EmployeeCode,
@@ -416,6 +475,8 @@ public class UserService : IUserService
             DeletedAt = user.DeletedAt,
             LastLoginAt = user.LastLoginAt
         };
+
+        return response;
     }
 
 
@@ -456,6 +517,9 @@ public class UserService : IUserService
         await _userRepository.SaveChangesAsync();
 
         _logger.LogInformation("Successfully updated soft delete status for UserId: {UserId}. IsDeleted is now {IsDeleted}.", user.Id, user.IsDeleted);
+
+        await _cacheService.RemoveAsync(CacheKeys.User(user.Id));
+        _logger.LogInformation($"Successfully invalidated the cache key for user:{user.Id}");
 
         //return the repsponse
         return new SoftDeleteUserResponseDto
@@ -532,6 +596,9 @@ public class UserService : IUserService
         await _userRepository.SaveChangesAsync();
 
         _logger.LogInformation("Successfully updated reporting manager for UserId: {UserId} to ManagerId: {ManagerId}", user.Id, manager.Id);
+
+        await _cacheService.RemoveAsync(CacheKeys.User(user.Id));
+        _logger.LogInformation($"Successfully invalidated the cache key for user:{user.Id}");
 
         //send the response
         return new UpdateReportingManagerResponseDto
@@ -661,6 +728,9 @@ public class UserService : IUserService
         await _userRepository.SaveChangesAsync();
 
         _logger.LogInformation("Profile updated successfully for UserId: {UserId}", userId);
+
+        await _cacheService.RemoveAsync(CacheKeys.User(user.Id));
+        _logger.LogInformation($"Successfully invalidated the cache key for user:{user.Id}");
 
         return new UserProfileResponseDto
         {
