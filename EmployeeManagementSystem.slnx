@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="EMS.Api/EMS.Api.csproj" />
+  <Project Path="EMS.Repository/EMS.Repository.csproj" />
+  <Project Path="EMS.Service/EMS.Service.csproj" />
+</Solution>
