@@ -32,6 +32,7 @@ builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
     ["EmailSettings:SenderEmail"] = Environment.GetEnvironmentVariable("EMAIL_SENDER")
 });
 
+
 #region Controller & API Configuration
 
 // Registers MVC controllers.
@@ -98,6 +99,11 @@ builder.Services.Configure<JwtSettings>(
 builder.Services.Configure<EmailSettings>(
     builder.Configuration.GetSection("EmailSettings"));
 
+// Bind CacheSettings section from appsettings.json.
+builder.Services.Configure<CacheSettings>(
+    builder.Configuration.GetSection("CacheSettings"));
+
+
 #endregion
 
 #region Database Configuration
@@ -113,6 +119,11 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 #endregion
 
 #region Dependency Injection
+
+//Registers ASP.NET Core's built-in in-memory cache.
+builder.Services.AddMemoryCache();
+// Registers our cache abstraction with its implementation.
+builder.Services.AddScoped<ICacheService, MemoryCacheService>();
 
 // Registers ASP.NET Core's password hashing service.
 builder.Services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
