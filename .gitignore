@@ -480,3 +480,5 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+/EMS.Repository/Migrations/20260726135909_InitialCreate.cs
+/EMS.Repository/Migrations/20260726135909_InitialCreate.Designer.cs
