@@ -1,10 +1,11 @@
-using System.Security.Claims;
 using EMS.Service.DTOs.Requests;
 using EMS.Service.DTOs.Responses;
 using EMS.Service.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 
 namespace EMS.Api.Controllers;
 
@@ -39,6 +40,7 @@ public class UserController : ControllerBase
         return StatusCode(StatusCodes.Status201Created, response);
     }
 
+    [EnableRateLimiting("ReadPolicy")]
     [HttpGet]
     [Authorize(Roles = "Admin,Manager")]
     [ProducesResponseType(typeof(PagedUsersResponseDto), StatusCodes.Status200OK)]
@@ -106,6 +108,7 @@ public class UserController : ControllerBase
         return Ok(response);
     }
 
+    [EnableRateLimiting("ReadPolicy")]
     [HttpGet("{id:guid}")]
     [Authorize(Roles = "Admin, Manager")]
     [ProducesResponseType(typeof(UserDetailsResponseDto), StatusCodes.Status200OK)]
@@ -177,7 +180,7 @@ public class UserController : ControllerBase
         return Ok(response);
     }
 
-
+    [EnableRateLimiting("ReadPolicy")]
     [HttpGet("profile")]
     [ProducesResponseType(typeof(UserProfileResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]

@@ -105,7 +105,7 @@ builder.Services.Configure<EmailSettings>(
 builder.Services.Configure<CacheSettings>(
     builder.Configuration.GetSection("CacheSettings"));
 
-//simply telling aspnet core that we have rate limiter
+//telling aspnet core that we have rate limiter
 builder.Services.AddRateLimiter(options =>
 {
     //Whenever you reject a request because of rate limiting, execute this code
@@ -119,18 +119,28 @@ builder.Services.AddRateLimiter(options =>
         }, cancellationToken);
     };
 
-    //Create a new rate-limiting policy that uses the Sliding Window algorithm
+    //Login policy
     options.AddSlidingWindowLimiter(
         policyName: "LoginPolicy",
         configureOptions: options =>
         {
             options.PermitLimit = 5; //maximum number of requests allowed during one sliding window.
-            options.Window = TimeSpan.FromMinutes(1); //the time period during which the rate limiter counts requests.
+            options.Window = TimeSpan.FromSeconds(10); //the time period during which the rate limiter counts requests.
             options.SegmentsPerWindow = 6; //it divides the window into smaller parts called segments.
             options.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
             options.QueueLimit = 0; //Do not queue any requests for now.
         });
 
+    // Read Policy
+    options.AddFixedWindowLimiter(
+        policyName: "ReadPolicy",
+        configureOptions: options =>
+        {
+            options.PermitLimit = 50;
+            options.Window = TimeSpan.FromSeconds(10);
+            options.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
+            options.QueueLimit = 0;
+        });
 });
 
 
