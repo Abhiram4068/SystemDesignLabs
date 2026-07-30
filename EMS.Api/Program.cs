@@ -1,3 +1,4 @@
+using DotNetEnv;
 using EMS.Api.Middleware;
 using EMS.Api.Seed;
 using EMS.Repository.Context;
@@ -13,11 +14,12 @@ using FluentValidation.AspNetCore;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
 using System.Text.Json.Serialization;
-using DotNetEnv;
+using System.Threading.RateLimiting;
 
 Env.Load();
 
@@ -103,6 +105,54 @@ builder.Services.Configure<EmailSettings>(
 builder.Services.Configure<CacheSettings>(
     builder.Configuration.GetSection("CacheSettings"));
 
+//telling aspnet core that we have rate limiter
+builder.Services.AddRateLimiter(options =>
+{
+    //Whenever you reject a request because of rate limiting, execute this code
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        await context.HttpContext.Response.WriteAsJsonAsync(new
+        {
+            success = false,
+            message = "Too many login attempts. Please try again later."
+        }, cancellationToken);
+    };
+
+    //Login policy
+    options.AddPolicy("LoginPolicy", context =>
+    {
+        var ipAddress = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+        return RateLimitPartition.GetSlidingWindowLimiter(
+            partitionKey: ipAddress, //Create one bucket for every unique IP address
+            factory: _ => new SlidingWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromSeconds(10),
+                SegmentsPerWindow = 6,
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0
+            });
+    });
+
+    // Read Policy
+    options.AddPolicy("ReadPolicy", context =>
+    {
+        var ipAddress = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: ipAddress, // Create one bucket for every unique IP address
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 50,
+                Window = TimeSpan.FromSeconds(10),
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0
+            });
+    });
+});
+
 
 #endregion
 
@@ -137,6 +187,9 @@ builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IEmailService, EmailService>();
 builder.Services.AddScoped<IPasswordGenerator, PasswordGenerator>();
 builder.Services.AddScoped<IUserService, UserService>();
+
+//rate limiting config takes the value from the appsettings.json
+builder.Services.Configure<RateLimitSettings>(builder.Configuration.GetSection("RateLimiting"));
 
 #endregion
 
@@ -216,6 +269,10 @@ app.UseAuthentication();
 // [Authorize(Roles = "Admin")]
 // If authorization fails, the controller action never executes.
 app.UseAuthorization();
+
+//Rate Limiting middleware
+//Built-in middleware provided by Microsoft.
+app.UseRateLimiter();
 
 // Maps controller endpoints.
 app.MapControllers();
