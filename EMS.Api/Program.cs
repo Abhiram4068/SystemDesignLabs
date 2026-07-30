@@ -120,27 +120,37 @@ builder.Services.AddRateLimiter(options =>
     };
 
     //Login policy
-    options.AddSlidingWindowLimiter(
-        policyName: "LoginPolicy",
-        configureOptions: options =>
-        {
-            options.PermitLimit = 5; //maximum number of requests allowed during one sliding window.
-            options.Window = TimeSpan.FromSeconds(10); //the time period during which the rate limiter counts requests.
-            options.SegmentsPerWindow = 6; //it divides the window into smaller parts called segments.
-            options.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-            options.QueueLimit = 0; //Do not queue any requests for now.
-        });
+    options.AddPolicy("LoginPolicy", context =>
+    {
+        var ipAddress = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+        return RateLimitPartition.GetSlidingWindowLimiter(
+            partitionKey: ipAddress, //Create one bucket for every unique IP address
+            factory: _ => new SlidingWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromSeconds(10),
+                SegmentsPerWindow = 6,
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0
+            });
+    });
 
     // Read Policy
-    options.AddFixedWindowLimiter(
-        policyName: "ReadPolicy",
-        configureOptions: options =>
-        {
-            options.PermitLimit = 50;
-            options.Window = TimeSpan.FromSeconds(10);
-            options.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-            options.QueueLimit = 0;
-        });
+    options.AddPolicy("ReadPolicy", context =>
+    {
+        var ipAddress = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: ipAddress, // Create one bucket for every unique IP address
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 50,
+                Window = TimeSpan.FromSeconds(10),
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0
+            });
+    });
 });
 
 
